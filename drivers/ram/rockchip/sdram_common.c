@@ -10,6 +10,20 @@
 #include <asm/arch-rockchip/sdram.h>
 #include <asm/arch-rockchip/sdram_common.h>
 
+static u32 sdram_get_bg_bits(const struct sdram_cap_info *cap_info,
+			     u32 dram_type)
+{
+	if (dram_type == DDR4)
+		/* DDR4 8bit dram BG = 2(4bank groups),
+		 * 16bit dram BG = 1 (2 bank groups)
+		 */
+		return (cap_info->dbw == 0) ? 2 : 1;
+	if (dram_type == LPDDR5)
+		return 2;
+
+	return 0;
+}
+
 #ifdef CONFIG_RAM_ROCKCHIP_DEBUG
 void sdram_print_dram_type(unsigned char dramtype)
 {
@@ -29,6 +43,12 @@ void sdram_print_dram_type(unsigned char dramtype)
 	case LPDDR4:
 		printascii("LPDDR4");
 		break;
+	case LPDDR5:
+		printascii("LPDDR5");
+		break;
+	case DDR5:
+		printascii("DDR5");
+		break;
 	default:
 		printascii("Unknown Device");
 		break;
@@ -41,7 +61,7 @@ void sdram_print_ddr_info(struct sdram_cap_info *cap_info,
 	u64 cap;
 	u32 bg;
 
-	bg = (cap_info->dbw == 0) ? 2 : 1;
+	bg = sdram_get_bg_bits(cap_info, base->dramtype);
 
 	sdram_print_dram_type(base->dramtype);
 
@@ -55,7 +75,7 @@ void sdram_print_ddr_info(struct sdram_cap_info *cap_info,
 	printdec(cap_info->col);
 	printascii(" Bk=");
 	printdec(0x1 << cap_info->bk);
-	if (base->dramtype == DDR4) {
+	if (base->dramtype == DDR4 || base->dramtype == LPDDR5) {
 		printascii(" BG=");
 		printdec(1 << bg);
 	}
@@ -145,13 +165,7 @@ u64 sdram_get_cs_cap(struct sdram_cap_info *cap_info, u32 cs, u32 dram_type)
 	u32 bg;
 	u64 cap[2];
 
-	if (dram_type == DDR4)
-		/* DDR4 8bit dram BG = 2(4bank groups),
-		 * 16bit dram BG = 1 (2 bank groups)
-		 */
-		bg = (cap_info->dbw == 0) ? 2 : 1;
-	else
-		bg = 0;
+	bg = sdram_get_bg_bits(cap_info, dram_type);
 	cap[0] = 1llu << (cap_info->bw + cap_info->col +
 		bg + cap_info->bk + cap_info->cs0_row);
 

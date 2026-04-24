@@ -17,6 +17,22 @@ DECLARE_GLOBAL_DATA_PTR;
 
 #define TRUST_PARAMETER_OFFSET    (34 * 1024 * 1024)
 
+/*
+ * RK3588 stores LPDDR5 channel geometry in the same sys_reg{2,3} layout used
+ * by earlier SoCs, but the bank-group contribution is implicit. Accounting for
+ * those extra address bits is required to reconstruct the real capacity from
+ * PMUGRF os_reg[2..5].
+ */
+static u32 rockchip_sdram_bg_bits(u32 dram_type, u32 dbw_code)
+{
+	if (dram_type == DDR4)
+		return (dbw_code == 2) ? 2 : 1;
+	if (dram_type == LPDDR5)
+		return 2;
+
+	return 0;
+}
+
 struct tos_parameter_t {
 	u32 version;
 	u32 checksum;
@@ -103,6 +119,9 @@ size_t rockchip_sdram_size(phys_addr_t reg)
 			      SYS_REG_EXTEND_DDRTYPE_MASK) << 3;
 	debug("%s %x %x\n", __func__, (u32)reg, sys_reg2);
 	debug("%s %x %x\n", __func__, (u32)reg + 4, sys_reg3);
+	printf("rockchip_sdram_size: reg=0x%08lx sys_reg2=0x%08x sys_reg3=0x%08x ch_num=%u version=%u dram_type=%u\n",
+	       (unsigned long)reg, sys_reg2, sys_reg3, ch_num, version,
+	       dram_type);
 	for (ch = 0; ch < ch_num; ch++) {
 		rank = 1 + (sys_reg2 >> SYS_REG_RANK_SHIFT(ch) &
 			SYS_REG_RANK_MASK);
@@ -147,11 +166,9 @@ size_t rockchip_sdram_size(phys_addr_t reg)
 			SYS_REG_BW_MASK));
 		row_3_4 = sys_reg2 >> SYS_REG_ROW_3_4_SHIFT(ch) &
 			SYS_REG_ROW_3_4_MASK;
-		if (dram_type == DDR4) {
-			dbw = (sys_reg2 >> SYS_REG_DBW_SHIFT(ch)) &
-				SYS_REG_DBW_MASK;
-			bg = (dbw == 2) ? 2 : 1;
-		}
+		dbw = (sys_reg2 >> SYS_REG_DBW_SHIFT(ch)) &
+			SYS_REG_DBW_MASK;
+		bg = rockchip_sdram_bg_bits(dram_type, dbw);
 		chipsize_mb = (1 << (cs0_row + cs0_col + bk + bg + bw - 20));
 
 		if (rank > 1)
@@ -160,6 +177,10 @@ size_t rockchip_sdram_size(phys_addr_t reg)
 		if (row_3_4)
 			chipsize_mb = chipsize_mb * 3 / 4;
 		size_mb += chipsize_mb;
+		printf("rockchip_sdram_size: ch%u rank=%u cs0_col=%u cs1_col=%u bk=%u cs0_row=%u cs1_row=%u bw=%u bg=%u row_3_4=%u chipsize=%lu MiB accumulated=%lu MiB\n",
+		       ch, rank, cs0_col, cs1_col, bk, cs0_row, cs1_row, bw, bg,
+		       row_3_4, (unsigned long)chipsize_mb,
+		       (unsigned long)size_mb);
 		if (rank > 1)
 			debug("rank %d cs0_col %d cs1_col %d bk %d cs0_row %d\
 			       cs1_row %d bw %d row_3_4 %d\n",
@@ -189,6 +210,10 @@ size_t rockchip_sdram_size(phys_addr_t reg)
 	 */
 	if (!IS_ENABLED(CONFIG_ARM64) && size_mb > (SDRAM_MAX_SIZE >> 20))
 		size_mb = (SDRAM_MAX_SIZE >> 20);
+
+	printf("rockchip_sdram_size: reg=0x%08lx final size=%lu MiB (0x%lx bytes)\n",
+	       (unsigned long)reg, (unsigned long)size_mb,
+	       (unsigned long)(size_mb << 20));
 
 	return (size_t)size_mb << 20;
 }
